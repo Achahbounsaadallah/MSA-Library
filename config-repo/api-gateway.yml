@@ -1,0 +1,20 @@
+server:
+  port: 8080
+spring:
+  cloud:
+    gateway:
+      server:
+        webflux:
+          routes:
+            - id: books
+              uri: lb://product-service
+              predicates:
+                - Path=/api/books/**
+            - id: orders
+              uri: lb://order-service
+              predicates:
+                - Path=/api/orders/**
+            - id: payments
+              uri: lb://payment-service
+              predicates:
+                - Path=/api/payments/**
