@@ -1,0 +1,175 @@
+# ==============================================================================
+# Docker Compose - Architecture Microservices Bibliotheque (MSA-Library)
+# Lancement : docker compose up --build -d
+# Arret     : docker compose down
+# ==============================================================================
+
+services:
+  # ----------------------------------------------------------------------------
+  # 1. Config Server (Port 8888) - Doit demarrer avant les services clients
+  # ----------------------------------------------------------------------------
+  config-server:
+    build:
+      context: ./config-server
+    container_name: config-server
+    ports:
+      - "8888:8888"
+    environment:
+      SPRING_PROFILES_ACTIVE: native
+      SPRING_CLOUD_CONFIG_SERVER_NATIVE_SEARCH_LOCATIONS: file:/config-repo
+    volumes:
+      # Monte le dossier local config-repo en lecture seule dans le conteneur
+      - ./config-repo:/config-repo:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8888/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    restart: unless-stopped
+    networks:
+      - biblio-net
+
+  # ----------------------------------------------------------------------------
+  # 2. Eureka Server (Port 8761) - Annuaire de decouverte des services
+  # ----------------------------------------------------------------------------
+  eureka-server:
+    build:
+      context: ./eureka-server
+    container_name: eureka-server
+    ports:
+      - "8761:8761"
+    healthcheck:
+      # eureka-server n'a pas Actuator : on teste sa page d'accueil HTTP
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8761/"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    restart: unless-stopped
+    networks:
+      - biblio-net
+
+  # ----------------------------------------------------------------------------
+  # 3. Product Service (Port 8081) - Catalogue de livres & stock (H2)
+  # ----------------------------------------------------------------------------
+  product-service:
+    build:
+      context: ./product-service
+    container_name: product-service
+    ports:
+      # Expose en TP pour ouvrir http://localhost:8081/h2-console (inutile en prod)
+      - "8081:8081"
+    environment:
+      CONFIG_SERVER_IMPORT: configserver:http://config-server:8888
+      SPRING_CLOUD_CONFIG_URI: http://config-server:8888
+      EUREKA_URI: http://eureka-server:8761/eureka
+    depends_on:
+      config-server:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - biblio-net
+
+  # ----------------------------------------------------------------------------
+  # 4. Payment Service (Port 8083) - Simulateur de paiement (OK / FAIL / SLOW)
+  # ----------------------------------------------------------------------------
+  payment-service:
+    build:
+      context: ./payment-service
+    container_name: payment-service
+    ports:
+      - "8083:8083"
+    environment:
+      CONFIG_SERVER_IMPORT: configserver:http://config-server:8888
+      SPRING_CLOUD_CONFIG_URI: http://config-server:8888
+      EUREKA_URI: http://eureka-server:8761/eureka
+    depends_on:
+      config-server:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8083/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 25s
+    restart: unless-stopped
+    networks:
+      - biblio-net
+
+  # ----------------------------------------------------------------------------
+  # 5. Order Service (Port 8082) - Commandes (OpenFeign + Saga + Resilience4j)
+  # ----------------------------------------------------------------------------
+  order-service:
+    build:
+      context: ./order-service
+    container_name: order-service
+    ports:
+      # Expose en TP pour ouvrir http://localhost:8082/h2-console (inutile en prod)
+      - "8082:8082"
+    environment:
+      CONFIG_SERVER_IMPORT: configserver:http://config-server:8888
+      SPRING_CLOUD_CONFIG_URI: http://config-server:8888
+      EUREKA_URI: http://eureka-server:8761/eureka
+    depends_on:
+      config-server:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - biblio-net
+
+  # ----------------------------------------------------------------------------
+  # 6. API Gateway (Port 8080) - Point d'entree UNIQUE en production
+  # ----------------------------------------------------------------------------
+  api-gateway:
+    build:
+      context: ./api-gateway
+    container_name: api-gateway
+    ports:
+      - "8080:8080"
+    environment:
+      CONFIG_SERVER_IMPORT: configserver:http://config-server:8888
+      SPRING_CLOUD_CONFIG_URI: http://config-server:8888
+      EUREKA_URI: http://eureka-server:8761/eureka
+    depends_on:
+      config-server:
+        condition: service_healthy
+      eureka-server:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      order-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    restart: unless-stopped
+    networks:
+      - biblio-net
+
+networks:
+  biblio-net:
+    driver: bridge
